@@ -84,6 +84,8 @@ Errors look like `{ "success": false, "message": "..." }`. A missing token retur
 
 These call the separate WhatsApp service, and send email through Gmail (or the external email service, if configured).
 
+Template sends accept only the templates approved on the WhatsApp account, listed in `src/config/whatsappTemplates.js` (`newtemp` 1 param, `text` 5, `2nd` 6, `test` 0). The language is always the template's own (`en_US`), and `bodyParams` must match the template's variable count with no empty values; otherwise the route returns 400. The old name `utility` is sent as `newtemp`.
+
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | POST | `/messages/send` | Token | Send one WhatsApp message |

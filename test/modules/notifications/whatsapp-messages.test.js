@@ -68,17 +68,50 @@ describe('Notifications - WhatsApp message dispatch', () => {
   });
 
   describe('POST /messages/sendTemplate', () => {
-    it('sends a template message with defaults for language and bodyParams', async () => {
+    it('sends an approved template in its registered language', async () => {
       await mockControl.configure('whatsapp:sendTemplate', 200, { messageId: 'wa-2' });
 
       const res = await agent
         .post(apiPath('/messages/sendTemplate'))
         .set(authHeader(token))
-        .send({ to: '+919876543210', name: 'welcome_template' });
+        .send({ to: '+919876543210', name: 'newtemp', language: 'en', bodyParams: ['Asha'] });
 
       expect(res.status).toBe(200);
       const calls = await mockControl.getCalls('whatsapp:sendTemplate');
-      expect(calls[0].body).toMatchObject({ to: '+919876543210', name: 'welcome_template', language: 'en', bodyParams: [] });
+      expect(calls[0].body).toMatchObject({ to: '+919876543210', name: 'newtemp', language: 'en_US', bodyParams: ['Asha'] });
+    });
+
+    it('sends "utility", which is not approved, as newtemp', async () => {
+      await mockControl.configure('whatsapp:sendTemplate', 200, { messageId: 'wa-3' });
+
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '+919876543210', name: 'utility', bodyParams: ['Asha'] });
+
+      expect(res.status).toBe(200);
+      const calls = await mockControl.getCalls('whatsapp:sendTemplate');
+      expect(calls[0].body).toMatchObject({ name: 'newtemp', language: 'en_US', bodyParams: ['Asha'] });
+    });
+
+    it('rejects a template that is not approved', async () => {
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '+919876543210', name: 'welcome_template' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/not approved/);
+    });
+
+    it('rejects the wrong number of bodyParams', async () => {
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '+919876543210', name: 'newtemp' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/needs exactly 1 bodyParams/);
     });
 
     it('rejects bodyParams that is not an array', async () => {
@@ -110,16 +143,30 @@ describe('Notifications - WhatsApp message dispatch', () => {
         .post(apiPath('/messages/sendBulkTemplate'))
         .set(authHeader(token))
         .send({
-          name: 'welcome_template',
-          recipients: [{ phone: '+919876543210', user_name: 'A' }, { phone: '+919876543211' }]
+          name: 'newtemp',
+          recipients: [
+            { phone: '+919876543210', user_name: 'A', bodyParams: ['A'] },
+            { phone: '+919876543211', bodyParams: ['B'] }
+          ]
         });
 
       expect(res.status).toBe(200);
       const calls = await mockControl.getCalls('whatsapp:sendBulkTemplate');
       expect(calls[0].body.recipients).toEqual([
-        { phone: '+919876543210', user_name: 'A', bodyParams: [] },
-        { phone: '+919876543211', user_name: '', bodyParams: [] }
+        { phone: '+919876543210', user_name: 'A', bodyParams: ['A'] },
+        { phone: '+919876543211', user_name: '', bodyParams: ['B'] }
       ]);
+      expect(calls[0].body).toMatchObject({ name: 'newtemp', language: 'en_US' });
+    });
+
+    it('rejects recipients with the wrong number of bodyParams', async () => {
+      const res = await agent
+        .post(apiPath('/messages/sendBulkTemplate'))
+        .set(authHeader(token))
+        .send({ name: 'newtemp', recipients: [{ phone: '+919876543210', bodyParams: ['A'] }, { phone: '+919876543211' }] });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/1 recipient\(s\) have a different number/);
     });
 
     it('drops recipients with no phone and rejects if none remain', async () => {

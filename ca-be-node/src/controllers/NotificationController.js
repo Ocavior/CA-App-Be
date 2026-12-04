@@ -1,6 +1,7 @@
 // controllers/NotificationController.js
 const axios = require('axios');
 const { EmailApiService } = require('../services/EmailApiService');
+const { resolveTemplate } = require('../config/whatsappTemplates');
 
 const WHATSAPP_API_BASE = process.env.WHATSAPP_API_BASE_URL ||
   'https://whatsapp-backend-ln7k.onrender.com/api/whatsapp';
@@ -281,7 +282,7 @@ async function getEmailLogs(request, context) {
 async function sendWhatsappTemplate(request, context) {
   try {
     const payload = (await request.json()) || {};
-    const { to, name, language = 'en', bodyParams, user_name } = payload;
+    const { to, name, bodyParams, user_name } = payload;
 
     // -------- Validation --------
     if (!to) {
@@ -314,11 +315,19 @@ async function sendWhatsappTemplate(request, context) {
       };
     }
 
+    const template = resolveTemplate(name, [bodyParams || []]);
+    if (template.error) {
+      return {
+        status: 400,
+        jsonBody: { success: false, message: template.error }
+      };
+    }
+
     // Build request body
     const requestBody = {
       to: String(to),
-      name,
-      language,
+      name: template.name,
+      language: template.language,
       bodyParams: bodyParams || [],
       user_name: user_name || ''
     };
@@ -377,7 +386,7 @@ async function sendWhatsappTemplate(request, context) {
 async function sendBulkWhatsappTemplate(request, context) {
   try {
     const payload = (await request.json()) || {};
-    const { recipients, name, language = 'en', delay_seconds = 1 } = payload;
+    const { recipients, name, delay_seconds = 1 } = payload;
 
     // -------- Validation --------
     if (!name || typeof name !== 'string') {
@@ -419,11 +428,19 @@ async function sendBulkWhatsappTemplate(request, context) {
       };
     }
 
+    const template = resolveTemplate(name, formattedRecipients.map(r => r.bodyParams));
+    if (template.error) {
+      return {
+        status: 400,
+        jsonBody: { success: false, message: template.error }
+      };
+    }
+
     // Build request body
     const requestBody = {
       recipients: formattedRecipients,
-      name,
-      language,
+      name: template.name,
+      language: template.language,
       delay_seconds
     };
 
