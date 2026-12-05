@@ -54,9 +54,13 @@ each send's delivery status is then read from WapBlaster with
 Settings > API Access; generating a new token there also breaks the WhatsApp
 backend, which uses the same one). WapBlaster answers some sends it does deliver
 with a 500 "Server Error"; those are reported as `unconfirmed`, not failed.
-Replies reach the WhatsApp backend, which stores them and sends the push
-notifications, only if the webhook endpoint in that same WapBlaster settings
-page is `https://whatsapp-backend-ln7k.onrender.com/api/whatsapp/webhook`.
+WapBlaster's webhook endpoint (same settings page) is
+`https://ca-app.ocvrs.in/api/v1/whatsapp/webhook/<WHATSAPP_WEBHOOK_SECRET>`. Each
+event is passed on unchanged to the WhatsApp backend, which stores the replies
+in the chat, and each new incoming message is pushed to the phones the app
+registered through `/devices/register`, with Firebase Cloud Messaging as the
+service account in `FIREBASE_SERVICE_ACCOUNT_FILE`. The WhatsApp backend sends
+no push notifications itself.
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.ocavior.ca-app-be     # restart the API

@@ -5,6 +5,7 @@ const notificationRoutes = require('./notifications');
 const conversationRoutes = require('./conversationRoutes');
 const whatsappTemplateRoutes = require('./whatsappTemplateRoutes');
 const serviceRoutes = require('./serviceRoutes');
+const pushRoutes = require('./pushRoutes');
 class Router {
     constructor() {
         this.routes = new Map();
@@ -19,6 +20,7 @@ class Router {
         notificationRoutes.registerRoutes(this);
         caSubmissionRoutes.registerRoutes(this);
         serviceRoutes.registerRoutes(this);
+        pushRoutes.registerRoutes(this);
         // Health check
         this.addRoute('GET', '/health-check', this.healthCheck);
 

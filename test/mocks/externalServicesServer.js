@@ -20,7 +20,7 @@ function createApp() {
 
   // routeKey -> { status, body } override queued for the NEXT matching call
   const overrides = new Map();
-  // routeKey -> [] of { method, path, params, query, body, at }
+  // routeKey -> [] of { method, path, params, query, body, authorization, at }
   const calls = new Map();
 
   const record = (routeKey, req) => {
@@ -31,6 +31,7 @@ function createApp() {
       params: req.params,
       query: req.query,
       body: req.body,
+      authorization: req.get('authorization') || null,
       at: new Date().toISOString()
     });
   };
@@ -97,6 +98,9 @@ function createApp() {
   wa.post('/send/bulk/template', (req, res) =>
     respond('whatsapp:sendBulkTemplate', req, res, { queued: (req.body.recipients || []).length }));
 
+  wa.post('/webhook', (req, res) =>
+    respond('whatsapp:webhook', req, res, { status: 'ok' }));
+
   wa.post('/register/device', (req, res) =>
     respond('whatsapp:registerDevice', req, res, { registered: true }));
 
@@ -118,6 +122,16 @@ function createApp() {
       data: { log_uid: req.params.logUid, status: 'delivered', error: null },
       message: 'Message status retrieved successfully'
     }));
+
+  // ---------------- Google OAuth and Firebase Cloud Messaging stand-ins ----------------
+  // The test service account's token_uri points at /google/token, and
+  // FCM_API_BASE_URL at /fcm.
+  app.post('/google/token', express.urlencoded({ extended: false }), (req, res) =>
+    respond('google:token', req, res, { access_token: 'mock-access-token', expires_in: 3600, token_type: 'Bearer' }));
+
+  // Real path: /v1/projects/<project>/messages:send
+  app.post('/fcm/v1/projects/:projectId/:action', (req, res) =>
+    respond('fcm:send', req, res, { name: `projects/${req.params.projectId}/messages/mock-1` }));
 
   // ---------------- Email API stand-in ----------------
   // EmailApiService.emailConfig.apiUrl points directly at /email/send (a full

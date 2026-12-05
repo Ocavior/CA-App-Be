@@ -43,6 +43,7 @@ async function cleanDatabase(names = Object.keys(MODELS)) {
 }
 
 module.exports = {
+  query,
   connect,
   disconnect,
   cleanDatabase,
