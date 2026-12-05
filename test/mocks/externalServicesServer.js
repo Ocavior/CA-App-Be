@@ -84,7 +84,12 @@ function createApp() {
     respond('whatsapp:sendText', req, res, { messageId: 'mock-msg-1', status: 'queued' }));
 
   wa.post('/send/template', (req, res) =>
-    respond('whatsapp:sendTemplate', req, res, { messageId: 'mock-msg-2', status: 'queued' }));
+    respond('whatsapp:sendTemplate', req, res, {
+      success: true,
+      message_id: null,
+      data: { result: 'success', data: { log_uid: 'mock-log-1', phone_number: req.body.to, status: 'accepted' } },
+      timestamp: new Date().toISOString()
+    }));
 
   wa.post('/send/bulk', (req, res) =>
     respond('whatsapp:sendBulk', req, res, { queued: (req.body.recipients || []).length }));
@@ -99,8 +104,8 @@ function createApp() {
 
   // ---------------- WapBlaster API stand-in ----------------
   // Real base: https://www.wapblaster.com/api/<vendor uid> - mirrored under
-  // /wapblaster/<vendor uid> here. Template sends go here, not to the
-  // WhatsApp backend.
+  // /wapblaster/<vendor uid> here. Template sends go through the WhatsApp
+  // backend; only their status is read from here.
   app.post('/wapblaster/:vendorUid/contact/send-template-message', (req, res) =>
     respond('wapblaster:sendTemplate', req, res, {
       result: 'success',

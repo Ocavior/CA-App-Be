@@ -46,14 +46,17 @@ setup). Gmail SMTP with an App Password in `EMAIL_PASSWORD` is used when the
 `/emailLogs` reads the `email_logs` table. Setting `EMAIL_SERVICE_URL` and
 `EMAIL_SERVICE_BASE_URL` switches back to the external email service.
 
-WhatsApp template messages (`/messages/sendTemplate`, `/messages/sendBulkTemplate`)
-go straight to WapBlaster with `WAPBLASTER_API_BASE_URL` and `WAPBLASTER_API_TOKEN`
-(WapBlaster vendor console, Settings > API Access; generating a new token there
-also breaks the WhatsApp backend, which uses the same one). Each send's delivery
-status is checked afterwards. WapBlaster answers some sends it does deliver with
-a 500 "Server Error" and no message id; those are reported as `unconfirmed`, not
-failed. Text messages, chats and push notifications still go through the
-WhatsApp backend at `WHATSAPP_API_BASE_URL`.
+WhatsApp messages go through the WhatsApp backend at `WHATSAPP_API_BASE_URL`,
+which sends them with WapBlaster and keeps the chat history the app shows.
+For template messages (`/messages/sendTemplate`, `/messages/sendBulkTemplate`),
+each send's delivery status is then read from WapBlaster with
+`WAPBLASTER_API_BASE_URL` and `WAPBLASTER_API_TOKEN` (WapBlaster vendor console,
+Settings > API Access; generating a new token there also breaks the WhatsApp
+backend, which uses the same one). WapBlaster answers some sends it does deliver
+with a 500 "Server Error"; those are reported as `unconfirmed`, not failed.
+Replies reach the WhatsApp backend, which stores them and sends the push
+notifications, only if the webhook endpoint in that same WapBlaster settings
+page is `https://whatsapp-backend-ln7k.onrender.com/api/whatsapp/webhook`.
 
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.ocavior.ca-app-be     # restart the API

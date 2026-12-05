@@ -1,15 +1,24 @@
-// Sends WhatsApp template messages through the WapBlaster API directly, instead
-// of through the WhatsApp backend microservice.
+// Sends WhatsApp template messages through the WhatsApp backend microservice,
+// which forwards them to WapBlaster and saves them in the chat history the app
+// shows, and reads their delivery status from the WapBlaster API directly.
 //
 // WapBlaster answers some sends that it does deliver with a bare
 // 500 "Server Error" (seen for the "test" template on 2026-12-05: the API
-// returned 500 and the Message Log showed the message delivered). That reply
-// carries no log_uid, so the message cannot be looked up. Such sends, and sends
-// that time out, are reported as "unconfirmed" rather than failed, so they are
-// not sent twice by mistake.
+// returned 500 and the Message Log showed the message delivered), and the
+// WhatsApp backend passes that on as a failure. Such sends, and sends that time
+// out, are reported as "unconfirmed" rather than failed, so they are not sent
+// twice by mistake.
 const axios = require('axios');
 
 const TIMEOUT_MS = 30000;
+// The WhatsApp backend runs on Render's free plan and can take about a minute
+// to wake up.
+const BACKEND_TIMEOUT_MS = 60000;
+
+function backendBaseUrl() {
+  return (process.env.WHATSAPP_API_BASE_URL ||
+    'https://whatsapp-backend-ln7k.onrender.com/api/whatsapp').replace(/\/+$/, '');
+}
 
 function config() {
   const baseUrl = process.env.WAPBLASTER_API_BASE_URL;
@@ -35,61 +44,74 @@ function canonicalPhone(phone) {
 }
 
 function errorText(data, fallback) {
-  if (data && typeof data === 'object' && data.message) return String(data.message);
+  if (data && typeof data === 'object') {
+    const text = data.detail || data.message || data.error || data.data?.error || data.data?.message;
+    if (text) return typeof text === 'string' ? text : JSON.stringify(text);
+  }
   if (typeof data === 'string' && data.trim()) return data.trim().slice(0, 300);
   return fallback;
 }
 
+// The first value of `key` anywhere in a parsed JSON reply.
+function findKey(value, key, depth = 0) {
+  if (!value || typeof value !== 'object' || depth > 4) return undefined;
+  if (value[key] !== undefined && value[key] !== null) return value[key];
+  for (const child of Object.values(value)) {
+    const found = findKey(child, key, depth + 1);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+// WapBlaster's "Server Error" reply, and gateway errors or timeouts on the way,
+// leave it unknown whether the message went out.
+function failureOutcome(httpStatus, text) {
+  const unknown = /server error/i.test(text) || [502, 503, 504].includes(httpStatus);
+  return { status: unknown ? 'unconfirmed' : 'failed', logUid: null, error: text };
+}
+
 // Returns { status, logUid, error } where status is a WapBlaster delivery status
 // (accepted, sent, delivered, read), "failed", or "unconfirmed".
-async function sendTemplate({ phone, name, language, params }) {
-  const { baseUrl, token } = config();
+async function sendTemplate({ phone, name, language, params, userName }) {
   const body = {
-    phone_number: canonicalPhone(phone),
-    template_name: name,
-    template_language: language
+    to: canonicalPhone(phone),
+    name,
+    language,
+    bodyParams: (params || []).map(String),
+    user_name: userName || ''
   };
-  (params || []).forEach((value, i) => {
-    body[`field_${i + 1}`] = String(value);
-  });
 
   let response;
   try {
-    response = await axios.post(`${baseUrl}/contact/send-template-message`, body, {
-      headers: headers(token),
-      timeout: TIMEOUT_MS
+    response = await axios.post(`${backendBaseUrl()}/send/template`, body, {
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      timeout: BACKEND_TIMEOUT_MS
     });
   } catch (error) {
     const status = error.response?.status;
-    if (status && status < 500) {
-      return { status: 'failed', logUid: null, error: errorText(error.response.data, `WapBlaster returned ${status}`) };
+    if (!status) {
+      return { status: 'unconfirmed', logUid: null, error: `No reply from the WhatsApp backend (${error.message})` };
     }
-    return {
-      status: 'unconfirmed',
-      logUid: null,
-      error: status
-        ? `WapBlaster returned ${status} (${errorText(error.response.data, 'no details')})`
-        : `No reply from WapBlaster (${error.message})`
-    };
+    return failureOutcome(status, errorText(error.response.data, `WhatsApp backend returned ${status}`));
   }
 
-  // WapBlaster reports its own failures with HTTP 200 and result "failed".
   const data = response.data || {};
-  if (data.result !== 'success') {
-    return { status: 'failed', logUid: null, error: errorText(data, 'WapBlaster did not accept the message') };
+  if (data.success === false || data.data?.result === 'failed') {
+    return failureOutcome(response.status, errorText(data, 'WapBlaster did not accept the message'));
   }
-  const result = data.data || {};
+  const logUid = findKey(data, 'log_uid') || null;
+  const status = findKey(data.data, 'status');
   return {
-    status: result.status || 'accepted',
-    logUid: result.log_uid || result._uid || null,
+    status: typeof status === 'string' && status !== 'success' ? status : 'accepted',
+    logUid,
     error: null
   };
 }
 
 // Returns { status, error }, or null when the status cannot be read.
 async function getStatus(logUid) {
-  const { baseUrl, token } = config();
   try {
+    const { baseUrl, token } = config();
     const response = await axios.get(`${baseUrl}/message/status/${encodeURIComponent(logUid)}`, {
       headers: headers(token),
       timeout: TIMEOUT_MS

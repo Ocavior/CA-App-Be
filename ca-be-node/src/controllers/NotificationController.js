@@ -278,9 +278,9 @@ async function getEmailLogs(request, context) {
   }
 }
 
-// Bulk template sends go one recipient at a time, and a WapBlaster call can take
-// several seconds, so each request is kept small enough to finish well within
-// Cloudflare's 100-second limit for proxied requests. Clients send in batches.
+// Bulk template sends go one recipient at a time, and a send can take several
+// seconds, so each request is kept small enough to finish within Cloudflare's
+// 100-second limit for proxied requests. Clients send in batches.
 const MAX_BULK_TEMPLATE_RECIPIENTS = 10;
 
 const DELIVERY_MESSAGES = {
@@ -344,7 +344,8 @@ async function sendWhatsappTemplate(request, context) {
       phone: to,
       name: template.name,
       language: template.language,
-      params: bodyParams || []
+      params: bodyParams || [],
+      userName: user_name
     });
     const outcome = await WapBlasterService.settle(sent, WapBlasterService.statusDelays());
     const data = {
@@ -466,7 +467,8 @@ async function sendBulkWhatsappTemplate(request, context) {
         phone: recipient.phone,
         name: template.name,
         language: template.language,
-        params: recipient.bodyParams
+        params: recipient.bodyParams,
+        userName: recipient.user_name
       }));
     }
 
