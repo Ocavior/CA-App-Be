@@ -60,6 +60,8 @@ cd ca-be-node
 NODE_ENV=test PORT=3102 \
 DATABASE_URL="<TEST_DATABASE_URL>" \
 WHATSAPP_API_BASE_URL=http://127.0.0.1:4100/api/whatsapp \
+WAPBLASTER_API_BASE_URL=http://127.0.0.1:4100/wapblaster/test-vendor \
+WAPBLASTER_API_TOKEN=test-token WAPBLASTER_STATUS_DELAYS_MS=10 \
 EMAIL_SERVICE_URL=http://127.0.0.1:4100/email/send \
 EMAIL_SERVICE_BASE_URL=http://127.0.0.1:4100/email \
 node src/index.js

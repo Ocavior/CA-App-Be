@@ -46,6 +46,15 @@ setup). Gmail SMTP with an App Password in `EMAIL_PASSWORD` is used when the
 `/emailLogs` reads the `email_logs` table. Setting `EMAIL_SERVICE_URL` and
 `EMAIL_SERVICE_BASE_URL` switches back to the external email service.
 
+WhatsApp template messages (`/messages/sendTemplate`, `/messages/sendBulkTemplate`)
+go straight to WapBlaster with `WAPBLASTER_API_BASE_URL` and `WAPBLASTER_API_TOKEN`
+(WapBlaster vendor console, Settings > API Access; generating a new token there
+also breaks the WhatsApp backend, which uses the same one). Each send's delivery
+status is checked afterwards. WapBlaster answers some sends it does deliver with
+a 500 "Server Error" and no message id; those are reported as `unconfirmed`, not
+failed. Text messages, chats and push notifications still go through the
+WhatsApp backend at `WHATSAPP_API_BASE_URL`.
+
 ```bash
 launchctl kickstart -k gui/$(id -u)/com.ocavior.ca-app-be     # restart the API
 launchctl bootout gui/$(id -u)/com.ocavior.ca-app-deploy      # pause auto-deploy

@@ -68,30 +68,90 @@ describe('Notifications - WhatsApp message dispatch', () => {
   });
 
   describe('POST /messages/sendTemplate', () => {
-    it('sends an approved template in its registered language', async () => {
-      await mockControl.configure('whatsapp:sendTemplate', 200, { messageId: 'wa-2' });
+    it('sends an approved template to WapBlaster in its registered language', async () => {
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '+91 98765 43210', name: 'newtemp', language: 'en', bodyParams: ['Asha'], user_name: 'Asha' });
+
+      expect(res.status).toBe(200);
+      const calls = await mockControl.getCalls('wapblaster:sendTemplate');
+      expect(calls[0].body).toEqual({
+        phone_number: '919876543210',
+        template_name: 'newtemp',
+        template_language: 'en_US',
+        field_1: 'Asha'
+      });
+      expect(await mockControl.getCalls('whatsapp:sendTemplate')).toEqual([]);
+    });
+
+    it('checks the status of an accepted message and reports it', async () => {
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '9876543210', name: 'newtemp', bodyParams: ['Asha'] });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({
+        success: true,
+        message_id: 'mock-log-1',
+        data: { recipient: '919876543210', delivery_status: 'delivered', log_uid: 'mock-log-1' }
+      });
+      const calls = await mockControl.getCalls('wapblaster:messageStatus');
+      expect(calls[0].params.logUid).toBe('mock-log-1');
+    });
+
+    it('reports a message Meta rejects after accepting it as failed', async () => {
+      await mockControl.configure('wapblaster:messageStatus', 200, {
+        data: { log_uid: 'mock-log-1', status: 'failed', error: 'Error Code: 131056' }
+      });
 
       const res = await agent
         .post(apiPath('/messages/sendTemplate'))
         .set(authHeader(token))
-        .send({ to: '+919876543210', name: 'newtemp', language: 'en', bodyParams: ['Asha'] });
+        .send({ to: '9876543210', name: 'newtemp', bodyParams: ['Asha'] });
+
+      expect(res.status).toBe(502);
+      expect(res.body.success).toBe(false);
+      expect(res.body.message).toMatch(/131056/);
+    });
+
+    it('reports a WapBlaster "result: failed" reply as failed', async () => {
+      await mockControl.configure('wapblaster:sendTemplate', 200, { result: 'failed', message: 'Template not found', data: [] });
+
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '9876543210', name: 'test' });
+
+      expect(res.status).toBe(502);
+      expect(res.body).toMatchObject({ success: false, data: { delivery_status: 'failed', error: 'Template not found' } });
+    });
+
+    it('reports a WapBlaster 500 as unconfirmed, not failed, since it may have been delivered', async () => {
+      await mockControl.configure('wapblaster:sendTemplate', 500, { message: 'Server Error' });
+
+      const res = await agent
+        .post(apiPath('/messages/sendTemplate'))
+        .set(authHeader(token))
+        .send({ to: '9876543210', name: 'test' });
 
       expect(res.status).toBe(200);
-      const calls = await mockControl.getCalls('whatsapp:sendTemplate');
-      expect(calls[0].body).toMatchObject({ to: '+919876543210', name: 'newtemp', language: 'en_US', bodyParams: ['Asha'] });
+      expect(res.body).toMatchObject({ success: true, data: { delivery_status: 'unconfirmed', log_uid: null } });
+      expect(res.body.message).toMatch(/may still have been delivered/);
+      const calls = await mockControl.getCalls('wapblaster:sendTemplate');
+      expect(calls[0].body).toEqual({ phone_number: '919876543210', template_name: 'test', template_language: 'en_US' });
     });
 
     it('sends "utility", which is not approved, as newtemp', async () => {
-      await mockControl.configure('whatsapp:sendTemplate', 200, { messageId: 'wa-3' });
-
       const res = await agent
         .post(apiPath('/messages/sendTemplate'))
         .set(authHeader(token))
         .send({ to: '+919876543210', name: 'utility', bodyParams: ['Asha'] });
 
       expect(res.status).toBe(200);
-      const calls = await mockControl.getCalls('whatsapp:sendTemplate');
-      expect(calls[0].body).toMatchObject({ name: 'newtemp', language: 'en_US', bodyParams: ['Asha'] });
+      const calls = await mockControl.getCalls('wapblaster:sendTemplate');
+      expect(calls[0].body).toMatchObject({ template_name: 'newtemp', template_language: 'en_US', field_1: 'Asha' });
     });
 
     it('rejects a template that is not approved', async () => {
@@ -102,6 +162,7 @@ describe('Notifications - WhatsApp message dispatch', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/not approved/);
+      expect(await mockControl.getCalls('wapblaster:sendTemplate')).toEqual([]);
     });
 
     it('rejects the wrong number of bodyParams', async () => {
@@ -136,9 +197,7 @@ describe('Notifications - WhatsApp message dispatch', () => {
   });
 
   describe('POST /messages/sendBulkTemplate', () => {
-    it('formats recipients and forwards them', async () => {
-      await mockControl.configure('whatsapp:sendBulkTemplate', 200, { queued: 2 });
-
+    it('sends each recipient to WapBlaster and reports per-recipient results', async () => {
       const res = await agent
         .post(apiPath('/messages/sendBulkTemplate'))
         .set(authHeader(token))
@@ -146,17 +205,46 @@ describe('Notifications - WhatsApp message dispatch', () => {
           name: 'newtemp',
           recipients: [
             { phone: '+919876543210', user_name: 'A', bodyParams: ['A'] },
-            { phone: '+919876543211', bodyParams: ['B'] }
+            { phone: '9876543211', bodyParams: ['B'] }
           ]
         });
 
       expect(res.status).toBe(200);
-      const calls = await mockControl.getCalls('whatsapp:sendBulkTemplate');
-      expect(calls[0].body.recipients).toEqual([
-        { phone: '+919876543210', user_name: 'A', bodyParams: ['A'] },
-        { phone: '+919876543211', user_name: '', bodyParams: ['B'] }
+      const calls = await mockControl.getCalls('wapblaster:sendTemplate');
+      expect(calls.map(c => c.body)).toEqual([
+        { phone_number: '919876543210', template_name: 'newtemp', template_language: 'en_US', field_1: 'A' },
+        { phone_number: '919876543211', template_name: 'newtemp', template_language: 'en_US', field_1: 'B' }
       ]);
-      expect(calls[0].body).toMatchObject({ name: 'newtemp', language: 'en_US' });
+      expect(res.body).toMatchObject({ success: true, total: 2, successful: 2, failed: 0, unconfirmed: 0 });
+      expect(res.body.details[0]).toMatchObject({
+        recipient: '919876543210', user_name: 'A', status: 'success', delivery_status: 'delivered', message_id: 'mock-log-1'
+      });
+    });
+
+    it('keeps going after a recipient fails and counts unconfirmed sends separately', async () => {
+      await mockControl.configure('wapblaster:sendTemplate', 500, { message: 'Server Error' });
+
+      const res = await agent
+        .post(apiPath('/messages/sendBulkTemplate'))
+        .set(authHeader(token))
+        .send({ name: 'newtemp', recipients: [{ phone: '9876543210', bodyParams: ['A'] }, { phone: '9876543211', bodyParams: ['B'] }] });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject({ total: 2, successful: 1, failed: 0, unconfirmed: 1 });
+      expect(res.body.details.map(d => d.status)).toEqual(['unconfirmed', 'success']);
+    });
+
+    it('rejects more than 10 recipients in one request', async () => {
+      const recipients = Array.from({ length: 11 }, (_, i) => ({ phone: `98765432${String(i).padStart(2, '0')}`, bodyParams: ['A'] }));
+
+      const res = await agent
+        .post(apiPath('/messages/sendBulkTemplate'))
+        .set(authHeader(token))
+        .send({ name: 'newtemp', recipients });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toMatch(/At most 10 recipients/);
+      expect(await mockControl.getCalls('wapblaster:sendTemplate')).toEqual([]);
     });
 
     it('rejects recipients with the wrong number of bodyParams', async () => {

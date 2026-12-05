@@ -13,7 +13,7 @@ module.exports = async function globalSetup() {
     throw new Error(
       `\n\nMock external-services server is not reachable at ${env.MOCK_SERVER_URL}.\n` +
       `Start it first, in its own terminal:  npm run test:mocks\n` +
-      `It must already be running - with WHATSAPP_API_BASE_URL / EMAIL_SERVICE_URL / ` +
+      `It must already be running - with WHATSAPP_API_BASE_URL / WAPBLASTER_API_BASE_URL / EMAIL_SERVICE_URL / ` +
       `EMAIL_SERVICE_BASE_URL on the server-under-test pointed at it - before you start the ` +
       `server-under-test. See test/README.md.\n`
     );

@@ -2,13 +2,12 @@
 const axios = require('axios');
 const { EmailApiService } = require('../services/EmailApiService');
 const { resolveTemplate } = require('../config/whatsappTemplates');
+const WapBlasterService = require('../services/WapBlasterService');
 
 const WHATSAPP_API_BASE = process.env.WHATSAPP_API_BASE_URL ||
   'https://whatsapp-backend-ln7k.onrender.com/api/whatsapp';
 const WHATSAPP_BULK_API = `${WHATSAPP_API_BASE}/send/bulk`;
 const WHATSAPP_SEND_TEXT_API = `${WHATSAPP_API_BASE}/send/text`;
-const WHATSAPP_SEND_TEMPLATE_API = `${WHATSAPP_API_BASE}/send/template`;
-const WHATSAPP_BULK_TEMPLATE_API = `${WHATSAPP_API_BASE}/send/bulk/template`;
 
 async function sendBulkWhatsapp(request, context) {
   try {
@@ -279,6 +278,23 @@ async function getEmailLogs(request, context) {
   }
 }
 
+// Bulk template sends go one recipient at a time, and a WapBlaster call can take
+// several seconds, so each request is kept small enough to finish well within
+// Cloudflare's 100-second limit for proxied requests. Clients send in batches.
+const MAX_BULK_TEMPLATE_RECIPIENTS = 10;
+
+const DELIVERY_MESSAGES = {
+  accepted: 'WhatsApp accepted the message',
+  sent: 'WhatsApp sent the message',
+  delivered: 'WhatsApp delivered the message',
+  read: 'The message was delivered and read',
+  unconfirmed: 'WapBlaster reported an error, but the message may still have been delivered. Check the WhatsApp chat before sending it again.'
+};
+
+function deliveryMessage(outcome) {
+  return DELIVERY_MESSAGES[outcome.status] || `WhatsApp status: ${outcome.status}`;
+}
+
 async function sendWhatsappTemplate(request, context) {
   try {
     const payload = (await request.json()) || {};
@@ -323,52 +339,46 @@ async function sendWhatsappTemplate(request, context) {
       };
     }
 
-    // Build request body
-    const requestBody = {
-      to: String(to),
+    // -------- Send through WapBlaster --------
+    const sent = await WapBlasterService.sendTemplate({
+      phone: to,
       name: template.name,
       language: template.language,
-      bodyParams: bodyParams || [],
-      user_name: user_name || ''
+      params: bodyParams || []
+    });
+    const outcome = await WapBlasterService.settle(sent, WapBlasterService.statusDelays());
+    const data = {
+      recipient: WapBlasterService.canonicalPhone(to),
+      user_name: user_name || '',
+      template: template.name,
+      delivery_status: outcome.status,
+      log_uid: outcome.logUid,
+      error: outcome.error
     };
 
-    // -------- External API Call --------
-    let response;
-    try {
-      response = await axios.post(
-        WHATSAPP_SEND_TEMPLATE_API,
-        requestBody,
-        {
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json'
-          },
-          timeout: 15000
-        }
-      );
-    } catch (apiError) {
-      context.error(
-        'WhatsApp template API failed:',
-        apiError.response?.data || apiError.message
-      );
-
+    if (outcome.status === 'failed') {
+      context.error('WhatsApp template send failed:', outcome.error);
       return {
-        status: apiError.response?.status || 502,
+        status: 502,
         jsonBody: {
           success: false,
-          message: 'WhatsApp template send failed',
-          error: apiError.response?.data || 'External API error'
+          message: `WhatsApp template send failed: ${outcome.error}`,
+          data
         }
       };
     }
 
-    // -------- Success --------
+    if (outcome.status === 'unconfirmed') {
+      context.warn('WhatsApp template send unconfirmed:', outcome.error);
+    }
+
     return {
       status: 200,
       jsonBody: {
         success: true,
-        message: 'WhatsApp template message sent successfully',
-        data: response.data
+        message: deliveryMessage(outcome),
+        message_id: outcome.logUid,
+        data
       }
     };
   } catch (err) {
@@ -409,6 +419,16 @@ async function sendBulkWhatsappTemplate(request, context) {
       };
     }
 
+    if (recipients.length > MAX_BULK_TEMPLATE_RECIPIENTS) {
+      return {
+        status: 400,
+        jsonBody: {
+          success: false,
+          message: `At most ${MAX_BULK_TEMPLATE_RECIPIENTS} recipients per request; send larger lists in batches`
+        }
+      };
+    }
+
     // Validate and format recipients
     const formattedRecipients = recipients
       .filter(r => r && r.phone)
@@ -436,51 +456,59 @@ async function sendBulkWhatsappTemplate(request, context) {
       };
     }
 
-    // Build request body
-    const requestBody = {
-      recipients: formattedRecipients,
-      name: template.name,
-      language: template.language,
-      delay_seconds
-    };
+    const delayMs = Math.min(Math.max(Number(delay_seconds) || 1, 1), 5) * 1000;
 
-    // -------- External API Call --------
-    let response;
-    try {
-      response = await axios.post(
-        WHATSAPP_BULK_TEMPLATE_API,
-        requestBody,
-        {
-          headers: {
-            Accept: 'application/json',
-            'Content-Type': 'application/json'
-          },
-          timeout: 30000 // Increased timeout for bulk operations
-        }
-      );
-    } catch (apiError) {
-      context.error(
-        'WhatsApp bulk template API failed:',
-        apiError.response?.data || apiError.message
-      );
-
-      return {
-        status: apiError.response?.status || 502,
-        jsonBody: {
-          success: false,
-          message: 'WhatsApp bulk template send failed',
-          error: apiError.response?.data || 'External API error'
-        }
-      };
+    // -------- Send through WapBlaster, one recipient at a time --------
+    const outcomes = [];
+    for (const [i, recipient] of formattedRecipients.entries()) {
+      if (i > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+      outcomes.push(await WapBlasterService.sendTemplate({
+        phone: recipient.phone,
+        name: template.name,
+        language: template.language,
+        params: recipient.bodyParams
+      }));
     }
 
-    // -------- Success --------
+    // One status check for every accepted message, after the first delay.
+    const [firstDelay] = WapBlasterService.statusDelays();
+    if (firstDelay !== undefined && outcomes.some(o => o.logUid && o.status === 'accepted')) {
+      await new Promise(resolve => setTimeout(resolve, firstDelay));
+      for (const [i, outcome] of outcomes.entries()) {
+        if (!outcome.logUid || outcome.status !== 'accepted') continue;
+        const latest = await WapBlasterService.getStatus(outcome.logUid);
+        if (latest) outcomes[i] = { ...outcome, status: latest.status, error: latest.error };
+      }
+    }
+
+    const details = formattedRecipients.map((recipient, i) => {
+      const outcome = outcomes[i];
+      const result = ['failed', 'unconfirmed'].includes(outcome.status) ? outcome.status : 'success';
+      return {
+        recipient: WapBlasterService.canonicalPhone(recipient.phone),
+        user_name: recipient.user_name,
+        status: result,
+        delivery_status: outcome.status,
+        message_id: outcome.logUid,
+        error: outcome.error
+      };
+    });
+    const count = status => details.filter(d => d.status === status).length;
+
+    details
+      .filter(d => d.status !== 'success')
+      .forEach(d => context.warn(`WhatsApp bulk template ${d.status} for ${d.recipient}:`, d.error));
+
     return {
       status: 200,
       jsonBody: {
         success: true,
-        message: 'WhatsApp template messages sent successfully',
-        data: response.data
+        message: 'WhatsApp template messages processed',
+        total: details.length,
+        successful: count('success'),
+        failed: count('failed'),
+        unconfirmed: count('unconfirmed'),
+        details
       }
     };
   } catch (err) {

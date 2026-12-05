@@ -1,7 +1,9 @@
-# Pings the ca-be-node health endpoint. Only needed while it runs on Render's free plan,
-# which sleeps after 15 idle minutes; harmless against the self-hosted server.
+# Pings services on Render's free plan, which sleep after 15 idle minutes:
+# the WhatsApp backend (device registration at login times out while it wakes),
+# and ca-be-node itself when it runs there (harmless against the Mac).
 # Runs every 10 minutes because GitHub often starts scheduled runs late.
-# Override the target with the repository variable KEEP_ALIVE_URL.
+# Override the targets with the repository variables KEEP_ALIVE_URL and
+# WHATSAPP_KEEP_ALIVE_URL.
 name: Keep ca-be-node awake
 
 on:
@@ -15,9 +17,13 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [api, whatsapp]
     steps:
       - name: Ping health endpoint
         env:
-          URL: ${{ vars.KEEP_ALIVE_URL || 'https://ca-app.ocvrs.in/api/v1/ca/health' }}
+          URL: ${{ matrix.target == 'api' && (vars.KEEP_ALIVE_URL || 'https://ca-app.ocvrs.in/api/v1/ca/health') || (vars.WHATSAPP_KEEP_ALIVE_URL || 'https://whatsapp-backend-ln7k.onrender.com/health') }}
         # A cold start can take about a minute, so allow retries.
         run: curl -fsS -m 90 --retry 3 --retry-delay 10 -o /dev/null -w "%{http_code} in %{time_total}s\n" "$URL"

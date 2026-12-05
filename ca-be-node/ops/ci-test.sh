@@ -22,6 +22,8 @@ MOCK_PID=$!
   exec env NODE_ENV=test PORT="$TEST_PORT" DATABASE_URL="$TEST_DATABASE_URL" \
     JWT_SECRET=ci-test-secret JWT_EXPIRE=7d SALT_ROUNDS=4 \
     WHATSAPP_API_BASE_URL=http://127.0.0.1:4100/api/whatsapp \
+    WAPBLASTER_API_BASE_URL=http://127.0.0.1:4100/wapblaster/test-vendor \
+    WAPBLASTER_API_TOKEN=ci-test-token WAPBLASTER_STATUS_DELAYS_MS=10 \
     EMAIL_SERVICE_URL=http://127.0.0.1:4100/email/send \
     EMAIL_SERVICE_BASE_URL=http://127.0.0.1:4100/email \
     node src/index.js

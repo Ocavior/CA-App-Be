@@ -97,6 +97,23 @@ function createApp() {
 
   app.use('/api/whatsapp', wa);
 
+  // ---------------- WapBlaster API stand-in ----------------
+  // Real base: https://www.wapblaster.com/api/<vendor uid> - mirrored under
+  // /wapblaster/<vendor uid> here. Template sends go here, not to the
+  // WhatsApp backend.
+  app.post('/wapblaster/:vendorUid/contact/send-template-message', (req, res) =>
+    respond('wapblaster:sendTemplate', req, res, {
+      result: 'success',
+      message: 'Message processed',
+      data: { log_uid: 'mock-log-1', phone_number: req.body.phone_number, status: 'accepted' }
+    }));
+
+  app.get('/wapblaster/:vendorUid/message/status/:logUid', (req, res) =>
+    respond('wapblaster:messageStatus', req, res, {
+      data: { log_uid: req.params.logUid, status: 'delivered', error: null },
+      message: 'Message status retrieved successfully'
+    }));
+
   // ---------------- Email API stand-in ----------------
   // EmailApiService.emailConfig.apiUrl points directly at /email/send (a full
   // endpoint, not base+path); apiBaseUrl points at /email for /emailLogs.
@@ -116,6 +133,7 @@ if (require.main === module) {
   app.listen(env.MOCK_SERVER_PORT, () => {
     console.log(`Mock external-services server listening on http://127.0.0.1:${env.MOCK_SERVER_PORT}`);
     console.log(`  WhatsApp backend stand-in: http://127.0.0.1:${env.MOCK_SERVER_PORT}/api/whatsapp`);
+    console.log(`  WapBlaster stand-in:       http://127.0.0.1:${env.MOCK_SERVER_PORT}/wapblaster/test-vendor`);
     console.log(`  Email API stand-in:        http://127.0.0.1:${env.MOCK_SERVER_PORT}/email`);
   });
 }
