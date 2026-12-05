@@ -26,36 +26,46 @@ otherwise suggest).
 
 ## Deployment
 
-Served at `https://ca-app.ocvrs.in/api/v1` ([API reference](API.md)) from Render,
-defined by the Blueprint in [`../render.yaml`](../render.yaml): a web service
-`ca-app-be` and a PostgreSQL database `ca-app-db`, both on the free plan in
-Singapore. `ca-app.ocvrs.in` is a Render custom domain; its Cloudflare DNS record
-is a DNS-only CNAME to `ca-app-be-6hsh.onrender.com`.
+Served at `https://ca-app.ocvrs.in/api/v1` ([API reference](API.md)) from a Mac,
+through a Cloudflare Tunnel: the `ca-app.ocvrs.in` DNS record is a proxied CNAME
+to the `ca-app` tunnel. Set up once with `ops/setup-server.sh`, after
+`cloudflared tunnel login`.
 
-Render reads the repo as a public URL (the Render GitHub app has no access to
-Ocavior/CA-App-Be yet), so pushes don't deploy on their own: click **Manual
-Deploy** on `ca-app-be`, or **Manual sync** on the `ca-app` Blueprint after
-editing `render.yaml`. Once an Ocavior org owner grants the Render GitHub app
-access to this repo, pushes to `main` that change `ca-be-node/` deploy. Migrations run at
-start (`npm run db:migrate && npm start`), and a deploy that fails them or the
-health check at `/api/v1/ca/health` leaves the previous version serving. Render
-does not run the test suite; run it locally before merging (see `../test/README.md`).
+Pushing to `main` deploys: every minute `ops/auto-deploy.sh` checks `origin/main`,
+and for new `ca-be-node/` or `test/` changes it runs the test suite, then releases
+to `~/srv/ca-app/releases/` and restarts. A failed test or health check leaves the
+previous version running. It polls because the repo is public, and a self-hosted
+GitHub Actions runner would let pull requests from forks run code on this machine.
 
-Secrets (`JWT_SECRET`, `EMAIL_*`, `GMAIL_*`, `APP_CODE`) are set in the Render
-dashboard. Email goes out as `EMAIL_USER` through the Gmail API over HTTPS,
-using `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` (get the
-token once with `node scripts/gmail-refresh-token.js`; the script's header lists
-the Google Cloud setup). Render's free plan blocks outbound SMTP ports, so Gmail
-SMTP with an App Password in `EMAIL_PASSWORD` only works elsewhere and is used
-when the `GMAIL_*` values are unset. Gmail allows about 500 recipients a day, and
+Production secrets are in `~/srv/ca-app/shared/.env`. Email goes out as
+`EMAIL_USER` through the Gmail API over HTTPS, using `GMAIL_CLIENT_ID`,
+`GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` (get the token once with
+`node scripts/gmail-refresh-token.js`; the script's header lists the Google Cloud
+setup). Gmail SMTP with an App Password in `EMAIL_PASSWORD` is used when the
+`GMAIL_*` values are unset. Gmail allows about 500 recipients a day, and
 `/emailLogs` reads the `email_logs` table. Setting `EMAIL_SERVICE_URL` and
 `EMAIL_SERVICE_BASE_URL` switches back to the external email service.
-On the free plan the service sleeps after 15 idle minutes (the next request takes
-about a minute) and the database is deleted 30 days after creation unless it is
-upgraded.
 
-`ops/` holds the previous self-hosted setup (a Mac with launchd and a Cloudflare
-Tunnel). It is no longer in use.
+```bash
+launchctl kickstart -k gui/$(id -u)/com.ocavior.ca-app-be     # restart the API
+launchctl bootout gui/$(id -u)/com.ocavior.ca-app-deploy      # pause auto-deploy
+tail -f ~/Library/Logs/ca-app-be/deploy.log                   # deploy history
+tail -f ~/Library/Logs/ca-app-be/server.log                   # API logs
+tail -f ~/Library/Logs/ca-app-be/tunnel.log                   # tunnel logs
+```
+
+### Render fallback
+
+[`../render.yaml`](../render.yaml) is a Blueprint for running the same app on
+Render's free plan, used while the Mac was down in November 2026. Its service
+`ca-app-be` is suspended. To fail over: resume it (or sync the Blueprint, which
+also creates a new database if `ca-app-db` is gone, since free databases are
+deleted 30 days after creation), copy the data with `pg_dump`/`pg_restore`, add
+`ca-app.ocvrs.in` as its custom domain, and point the DNS record at
+`<service>.onrender.com`. To come back, copy the data the other way, remove the
+custom domain on Render, and run
+`cloudflared tunnel route dns --overwrite-dns ca-app ca-app.ocvrs.in`. Render's
+free plan blocks outbound SMTP, so email there needs the `GMAIL_*` values.
 
 ## Importing data from MongoDB
 
